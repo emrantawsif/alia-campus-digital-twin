@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+
+# run-time output (logs, profiles, reports, scans) and the plan preview of tools/preview_plan.py
+data/logs/
+data/test_report.json
+data/life_stats.json
+data/plan_preview.html
+
+# benchmark and test worlds written by the tools
+worlds/_bench_*.wbt
+worlds/_test_campus.wbt
+worlds/._bench_*.wbproj
+worlds/._test_campus.wbproj
+
+# full-size screenshots and videos from runs; the README uses the compressed copies in docs/img/readme/
+docs/img/*.png
+docs/img/*.mp4
+docs/img/_snaps/
+
+# local tool configuration (Claude Code launch settings)
+.claude/
