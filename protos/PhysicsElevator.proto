@@ -1,0 +1,205 @@
+#VRML_SIM R2025a utf8
+# template language: javascript
+# license: Apache License 2.0
+# A physics elevator for N floors: static Robot base (no physics) with
+#  - SliderJoint (axis 0 0 1) + LinearMotor "cabin motor" + PositionSensor "cabin sensor",
+#    endPoint = glass cabin Solid WITH physics (DEF CABIN, open front facing -y),
+#  - one sliding glass landing door per floor: SliderJoint (axis 1 0 0) + LinearMotor "door motor <i>"
+#    + PositionSensor "door sensor <i>" (position 0 = closed, doorTravel = open),
+#  - static glass shaft walls + steel landing portals (with bounding objects),
+#  - radio Emitter "elevator emitter" / Receiver "elevator receiver" for the JSON command interface.
+# The origin is the cabin centre at the level of floorHeights = 0 (normally the floor-0 slab top).
+# Cabin-joint position == cabin floor top z relative to the origin, so floorHeights are slab-top heights.
+# Building slabs need a shaft hole x in [-(w/2+sideGap), w/2+sideGap], y in [-(d/2+sillGap), d/2+backGap].
+# Controller: controllers/elevator/elevator.py (profiled S-curve, door interlock, re-levelling).
+
+PROTO PhysicsElevator [
+  field SFVec3f    translation       0 0 0
+  field SFRotation rotation          0 0 1 0
+  field SFString   name              "elevator"
+  field SFString   controller        "elevator"
+  field MFString   controllerArgs    []          # appended after the generated --floors/--door-travel/... args
+  field MFFloat    floorHeights      [0 3.2 6.4] # slab-top heights relative to the origin (= cabin joint positions)
+  field SFInt32    startFloor        0
+  field SFVec3f    cabinSize         1.7 2.2 2.3 # floor plate width (x), depth (y), glass wall height
+  field SFFloat    cabinMass         400
+  field SFFloat    sillGap           0.03        # horizontal gap cabin floor edge <-> landing sill (EN 81-20 <= 0.035)
+  field SFFloat    sideGap           0.05
+  field SFFloat    backGap           0.05
+  field SFFloat    doorWidth         1.1         # clear opening
+  field SFFloat    doorHeight        2.1
+  field SFFloat    doorMass          30
+  field SFFloat    doorForce         150         # door motor maxForce (EN 81-20 closing force limit)
+  field SFFloat    motorForce        20000       # cabin motor maxForce: > (cabin + payload) * (g + amax) with margin
+  field SFFloat    motorMaxVelocity  1.5         # LinearMotor clamp; the profile speed is 'speed'
+  field SFFloat    speed             1.0         # profile vmax [m/s]
+  field SFFloat    acceleration      0.6         # profile amax [m/s^2]
+  field SFFloat    jerk              1.2         # profile jerk [m/s^3]
+  field SFFloat    pitDepth          1.3
+  field SFFloat    headroom          3.0         # shaft height above the top floor
+  field SFFloat    slabThickness     0.3         # only used to size the transom glass between floors
+  field SFInt32    channel           1
+  field SFFloat    glassTransparency 0.6
+  field SFColor    frameColor        0.62 0.64 0.67
+]
+{
+  %<
+    const r6 = (v) => Math.round(v * 1e6) / 1e6;
+    const F = fields.floorHeights.value;
+    const n = F.length;
+    const W = fields.cabinSize.value.x, D = fields.cabinSize.value.y, H = fields.cabinSize.value.z;
+    const T = 0.1;  // floor plate thickness
+    const gs = fields.sideGap.value, gb = fields.backGap.value, gf = fields.sillGap.value;
+    const x0 = -(W / 2 + gs), x1 = W / 2 + gs, y0 = -(D / 2 + gf), y1 = D / 2 + gb;
+    const a = fields.doorWidth.value / 2;
+    const DH = fields.doorHeight.value;
+    const DT = 0.03;
+    const PW = 2 * a + 0.04;                // door panel width
+    const TRAVEL = r6(PW + 0.01);           // door joint position when open
+    const yDoor = y0 - 0.005 - DT / 2;
+    const yWall = yDoor - DT / 2 - 0.022;
+    const yPost = yWall - 0.02;
+    const zTop = F[n - 1] + fields.headroom.value;
+    const zBot = -fields.pitDepth.value;
+    const wallH = zTop - zBot, zc = (zTop + zBot) / 2;
+    const wallXOuter = a + PW + 0.04;
+    const lw = wallXOuter - (a + 0.06);
+    const tr = fields.glassTransparency.value;
+    const fc = fields.frameColor.value;
+    const glass = `PBRAppearance { baseColor 0.82 0.93 0.97 transparency ${tr} roughness 0.05 metalness 0 IBLStrength 1.5 }`;
+    const steel = `PBRAppearance { baseColor ${fc.r} ${fc.g} ${fc.b} roughness 0.3 metalness 1 }`;
+    const steelDark = 'PBRAppearance { baseColor 0.25 0.26 0.28 roughness 0.35 metalness 1 }';
+    const cabFloor = 'PBRAppearance { baseColor 0.32 0.33 0.35 roughness 0.6 metalness 0.2 }';
+    const lightPanel = 'PBRAppearance { baseColor 1 1 1 emissiveColor 1 0.97 0.9 emissiveIntensity 2 roughness 0.5 metalness 0 }';
+    const shape = (app, sx, sy, sz, tx, ty, tz) =>
+      `Pose { translation ${r6(tx)} ${r6(ty)} ${r6(tz)} children [ Shape { appearance ${app} geometry Box { size ${r6(sx)} ${r6(sy)} ${r6(sz)} } } ] }`;
+    const bo = (sx, sy, sz, tx, ty, tz) =>
+      `Pose { translation ${r6(tx)} ${r6(ty)} ${r6(tz)} children [ Box { size ${r6(sx)} ${r6(sy)} ${r6(sz)} } ] }`;
+    const s0 = Math.max(0, Math.min(n - 1, fields.startFloor.value));
+    const zs = F[s0];
+    let statics = [], statBos = [];
+    // shaft side + back walls (glass) and corner columns
+    for (const sx of [x0 - 0.01, x1 + 0.01]) {
+      statics.push(shape(glass, 0.02, y1 + 0.02 - y0, wallH, sx, (y0 + y1 + 0.02) / 2, zc));
+      statBos.push(bo(0.02, y1 + 0.02 - y0, wallH, sx, (y0 + y1 + 0.02) / 2, zc));
+    }
+    statics.push(shape(glass, x1 - x0 + 0.04, 0.02, wallH, 0, y1 + 0.01, zc));
+    statBos.push(bo(x1 - x0 + 0.04, 0.02, wallH, 0, y1 + 0.01, zc));
+    for (const cx of [x0 - 0.03, x1 + 0.03])
+      for (const cy of [y0 - 0.03, y1 + 0.03])
+        statics.push(shape(steelDark, 0.06, 0.06, wallH, cx, cy, zc));
+    // landing portals per floor
+    for (let i = 0; i < n; ++i) {
+      const zf = F[i], ph = DH + 0.1;
+      for (const sx of [-(a + 0.03), a + 0.03]) {
+        statics.push(shape(steel, 0.06, 0.06, ph, sx, yPost, zf + ph / 2));
+        statBos.push(bo(0.06, 0.06, ph, sx, yPost, zf + ph / 2));
+      }
+      statics.push(shape(steel, 2 * a + 0.12, 0.06, 0.1, 0, yPost, zf + DH + 0.05));
+      for (const sx of [-(a + 0.06 + lw / 2), a + 0.06 + lw / 2]) {
+        statics.push(shape(glass, lw, 0.02, ph, sx, yWall, zf + ph / 2));
+        statBos.push(bo(lw, 0.02, ph, sx, yWall, zf + ph / 2));
+      }
+      const zt0 = zf + ph, zt1 = (i + 1 < n) ? F[i + 1] - fields.slabThickness.value : zTop;
+      if (zt1 - zt0 > 0.05)
+        statics.push(shape(glass, 2 * wallXOuter, 0.02, zt1 - zt0, 0, yWall, (zt0 + zt1) / 2));
+      statics.push(shape(steel, 2 * a + 0.1, 0.05, 0.004, 0, y0 - 0.025, zf - 0.0015));
+    }
+    // NOTE: plain string concatenation on purpose - Webots R2025a silently drops the whole PROTO node for
+    // template literals like `--vmax=${fields.speed.value}` (Node.js accepts them).
+    let args = ['--floors=' + F.map(r6).join(','), '--door-travel=' + TRAVEL, '--vmax=' + fields.speed.value,
+                '--amax=' + fields.acceleration.value, '--jerk=' + fields.jerk.value, '--start-floor=' + s0];
+    for (const e of fields.controllerArgs.value) args.push(e);
+  >%
+  Robot {
+    translation IS translation
+    rotation IS rotation
+    name IS name
+    model "PhysicsElevator"
+    controller IS controller
+    controllerArgs [ %< for (const s of args) { >% "%<= s >%" %< } >% ]
+    children [
+      %< for (const s of statics) { >% %<= s >%
+      %< } >%
+      SliderJoint {
+        jointParameters JointParameters {
+          position %<= r6(zs) >%
+          axis 0 0 1
+          minStop %<= r6(F[0] - 0.05) >%
+          maxStop %<= r6(F[n - 1] + 0.05) >%
+        }
+        device [
+          LinearMotor {
+            name "cabin motor"
+            maxVelocity IS motorMaxVelocity
+            acceleration -1
+            maxForce IS motorForce
+            minPosition %<= r6(F[0] - 0.02) >%
+            maxPosition %<= r6(F[n - 1] + 0.02) >%
+            controlPID 10 0 0
+            sound ""
+          }
+          PositionSensor { name "cabin sensor" }
+        ]
+        endPoint DEF CABIN Solid {
+          translation 0 0 %<= r6(zs) >%
+          children [
+            %<= shape(cabFloor, W, D, T, 0, 0, -T / 2) >%
+            %<= shape(glass, 0.02, D, H, -(W / 2 - 0.01), 0, H / 2) >%
+            %<= shape(glass, 0.02, D, H, W / 2 - 0.01, 0, H / 2) >%
+            %<= shape(glass, W, 0.02, H, 0, D / 2 - 0.01, H / 2) >%
+            %<= shape(steel, W, D, 0.06, 0, 0, H + 0.03) >%
+            %<= shape(lightPanel, W - 0.4, D - 0.5, 0.01, 0, 0, H - 0.005) >%
+            %<= shape(steel, W, 0.04, 0.03, 0, -(D / 2 - 0.02), -0.0142) >%
+            %< for (const cx of [-(W / 2 - 0.02), W / 2 - 0.02]) for (const cy of [-(D / 2 - 0.02), D / 2 - 0.02]) { >%
+            %<= shape(steel, 0.04, 0.04, H, cx, cy, H / 2) >%
+            %< } >%
+            %<= shape(steel, W - 0.3, 0.03, 0.03, 0, D / 2 - 0.06, 0.9) >%
+          ]
+          name "cabin"
+          contactMaterial "floor"
+          boundingObject Group {
+            children [
+              %<= bo(W, D, T, 0, 0, -T / 2) >%
+              %<= bo(0.02, D, H, -(W / 2 - 0.01), 0, H / 2) >%
+              %<= bo(0.02, D, H, W / 2 - 0.01, 0, H / 2) >%
+              %<= bo(W, 0.02, H, 0, D / 2 - 0.01, H / 2) >%
+              %<= bo(W, D, 0.06, 0, 0, H + 0.03) >%
+            ]
+          }
+          physics Physics { density -1 mass IS cabinMass }
+        }
+      }
+      %< for (let i = 0; i < n; ++i) { const zcd = F[i] + 0.01 + DH / 2; >%
+      SliderJoint {
+        jointParameters JointParameters { axis 1 0 0 minStop -0.005 maxStop %<= r6(TRAVEL + 0.01) >% }
+        device [
+          LinearMotor { name "door motor %<= i >%" maxVelocity 0.8 maxForce IS doorForce minPosition -0.002 maxPosition %<= r6(TRAVEL + 0.002) >% sound "" }
+          PositionSensor { name "door sensor %<= i >%" }
+        ]
+        endPoint Solid {
+          translation 0 %<= r6(yDoor) >% %<= r6(zcd) >%
+          children [
+            %<= shape(glass, PW - 0.06, DT * 0.6, DH - 0.06, 0, 0, 0) >%
+            %<= shape(steel, PW, DT, 0.03, 0, 0, DH / 2 - 0.015) >%
+            %<= shape(steel, PW, DT, 0.03, 0, 0, -(DH / 2 - 0.015)) >%
+            %<= shape(steel, 0.03, DT, DH, PW / 2 - 0.015, 0, 0) >%
+            %<= shape(steel, 0.03, DT, DH, -(PW / 2 - 0.015), 0, 0) >%
+          ]
+          name "landing door %<= i >%"
+          boundingObject Box { size %<= r6(PW) >% %<= DT >% %<= r6(DH) >% }
+          physics Physics { density -1 mass IS doorMass }
+        }
+      }
+      %< } >%
+      Emitter { name "elevator emitter" channel IS channel }
+      Receiver { name "elevator receiver" channel IS channel }
+    ]
+    boundingObject Group {
+      children [
+        %< for (const s of statBos) { >% %<= s >%
+        %< } >%
+      ]
+    }
+  }
+}

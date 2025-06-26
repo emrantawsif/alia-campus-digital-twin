@@ -1,0 +1,433 @@
+#VRML_SIM R2025a utf8
+# license: Apache License 2.0
+# license url: http://www.apache.org/licenses/LICENSE-2.0
+# template language: javascript
+# keywords: robot/wheeled
+# AliaBot: indoor delivery robot of the ALIA campus digital twin (senior-care campus).
+# Differential drive: wheel radius 0.08 m, track 0.42 m. Round base D = 0.56 m, height 1.15 m, ~39.4 kg, CoM at 0.22 m.
+# Devices: "left wheel motor", "right wheel motor", "left wheel sensor", "right wheel sensor", "gps", "inertial unit",
+#          "lidar" (single layer, 240 deg, 240 points, 8 m, mounted at x=0.215 z=0.20), "emitter" + "receiver" (radio,
+#          channel field), "screen" (Display 160x96 shown on the curved front face), "status led" (RGB LED ring), "speaker".
+# The two casters are frictionless spheres: the world MUST declare in WorldInfo.contactProperties:
+#   ContactProperties { material1 "aliabot_caster" coulombFriction [ 0 ] bounce 0 }
+#   ContactProperties { material1 "aliabot_wheel" coulombFriction [ 1 ] bounce 0 }   (optional, avoids wheel bounce)
+# (without the caster line the casters drag: 11 cm lateral error on straights, 39 cm on a R=10 m ring, door missions fail)
+# Lidar ray i points at fov/2 - (i + 0.5) * fov/n in the lidar frame (index 0 = left); the scan plane (z = 0.20) runs
+# through a recessed slot whose core is offset backwards, so +-120 deg rays never hit the robot; near = 0.06 hides the puck.
+# Detailed meshes have castShadows FALSE; four hidden primitive cylinders cast the robot shadow (field castShadows).
+
+PROTO AliaBot [
+  field SFVec3f    translation     0 0 0
+  field SFRotation rotation        0 0 1 0
+  field SFString   name            "AliaBot"
+  field SFString   controller      "alia_bot"
+  field MFString   controllerArgs  []
+  field SFString   window          "<none>"
+  field SFString   customData      ""
+  field SFBool     supervisor      FALSE
+  field SFBool     synchronization TRUE
+  field SFInt32    channel         1                       # radio channel of the emitter and receiver
+  field SFColor    bodyColor       0.93 0.94 0.95          # cabinet colour
+  field SFColor    accentColor     0.153 0.204 0.498       # ALIA navy: plinth band, lid, drawer pulls
+  field SFFloat    lidarNoise      0.0                     # lidar range noise (std dev relative to maxRange)
+  field SFFloat    lidarFieldOfView 4.18879                # 240 deg; > pi/2 is rendered with several cameras
+  field SFInt32    lidarHorizontalResolution 240           # rays per scan (1 deg at 240 deg)
+  field SFBool     castShadows     TRUE                    # shadow of the robot (cast by hidden primitive proxies)
+  field SFString   casterMaterial  "aliabot_caster"        # contactMaterial of the two caster spheres
+  field SFString   wheelMaterial   "aliabot_wheel"         # contactMaterial of the two drive wheels
+  field MFNode     extensionSlot   []                      # extra devices / payload
+]
+{
+%<
+  // ---------- procedural geometry (metres; robot frame: x forward, y left, z up) ----------
+  const A = 0.235;   // cabinet superellipse half-size (fits in the 0.28 m base radius)
+  const NE = 4.0;    // superellipse exponent (4 = rounded square)
+  const NS = 96;     // cabinet profile resolution
+  const RM = 72;     // revolve resolution
+  function fx(v) { return (Math.abs(v) < 5e-5 ? 0 : v).toFixed(4); }
+  // point of the cabinet profile at polar angle phi, offset outwards by 'grow' along the 2D normal
+  function sq(phi, grow) {
+    const c = Math.cos(phi), s = Math.sin(phi);
+    const r = Math.pow(Math.pow(Math.abs(c) / A, NE) + Math.pow(Math.abs(s) / A, NE), -1.0 / NE);
+    const x = r * c, y = r * s;
+    const gx = Math.sign(x) * Math.pow(Math.abs(x) / A, NE - 1);
+    const gy = Math.sign(y) * Math.pow(Math.abs(y) / A, NE - 1);
+    const gl = Math.sqrt(gx * gx + gy * gy) || 1;
+    return [x + grow * gx / gl, y + grow * gy / gl];
+  }
+  function ifs(pts, idx, crease, tex, tidx) {
+    let s = 'IndexedFaceSet { coord Coordinate { point [ ' +
+            pts.map(p => fx(p[0]) + ' ' + fx(p[1]) + ' ' + fx(p[2])).join(', ') + ' ] } ';
+    if (tex)
+      s += 'texCoord TextureCoordinate { point [ ' + tex.map(t => fx(t[0]) + ' ' + fx(t[1])).join(', ') +
+           ' ] } texCoordIndex [ ' + tidx.join(' ') + ' ] ';
+    s += 'coordIndex [ ' + idx.join(' ') + ' ] creaseAngle ' + crease + ' }';
+    return s;
+  }
+  // vertical superellipse prism z0..z1 with a rounded top edge (radius rb, nb rings) and a flat top cap
+  function cabinet(z0, z1, rb, grow, nb) {
+    const rings = [[z0, 0]];
+    // intermediate rings every ~5 cm: long thin side quads cause screen-space AO streaks
+    const nz = Math.max(1, Math.ceil((z1 - rb - z0) / 0.05));
+    for (let k = 1; k < nz; ++k) rings.push([z0 + (z1 - rb - z0) * k / nz, 0]);
+    for (let j = 0; j <= nb; ++j) {
+      const t = 0.5 * Math.PI * j / nb;
+      rings.push([z1 - rb + rb * Math.sin(t), -rb * (1 - Math.cos(t))]);
+    }
+    const pts = [], idx = [];
+    for (const r of rings)
+      for (let i = 0; i < NS; ++i) { const p = sq(2 * Math.PI * i / NS, grow + r[1]); pts.push([p[0], p[1], r[0]]); }
+    for (let k = 0; k + 1 < rings.length; ++k)
+      for (let i = 0; i < NS; ++i) {
+        const i1 = (i + 1) % NS;
+        idx.push(k * NS + i, k * NS + i1, (k + 1) * NS + i1, (k + 1) * NS + i, -1);
+      }
+    const c = pts.length;
+    pts.push([0, 0, z1]);
+    const t0 = (rings.length - 1) * NS;
+    for (let i = 0; i < NS; ++i) idx.push(t0 + i, t0 + (i + 1) % NS, c, -1);
+    // bottom cap: closed (watertight) meshes are required for artefact-free Webots shadow volumes
+    const cb = pts.length;
+    pts.push([0, 0, z0]);
+    for (let i = 0; i < NS; ++i) idx.push((i + 1) % NS, i, cb, -1);
+    return ifs(pts, idx, 0.9);
+  }
+  // surface of revolution of an (r, z) profile (outer side = right of the travel direction)
+  function revolve(prof) {
+    const pts = [], idx = [];
+    for (const q of prof)
+      for (let i = 0; i < RM; ++i) { const a = 2 * Math.PI * i / RM; pts.push([q[0] * Math.cos(a), q[0] * Math.sin(a), q[1]]); }
+    for (let k = 0; k + 1 < prof.length; ++k)
+      for (let i = 0; i < RM; ++i) {
+        const i1 = (i + 1) % RM;
+        idx.push(k * RM + i, k * RM + i1, (k + 1) * RM + i1, (k + 1) * RM + i, -1);
+      }
+    return ifs(pts, idx, 0.9);
+  }
+  // curved slab hugging the cabinet: polar angles phi0..phi1, heights zb..zt, front offset gf, back offset gb.
+  // withTex: only the front face, with texture coordinates (u: left->right seen from the front, v: bottom->top)
+  function slab(phi0, phi1, zb, zt, gf, gb, m, withTex) {
+    const pts = [], idx = [], tex = [], tidx = [];
+    for (const g of [gf, gb])
+      for (const z of [zb, zt])
+        for (let i = 0; i <= m; ++i) { const p = sq(phi0 + (phi1 - phi0) * i / m, g); pts.push([p[0], p[1], z]); }
+    const F0 = 0, F1 = m + 1, B0 = 2 * (m + 1), B1 = 3 * (m + 1);
+    for (let i = 0; i < m; ++i) {
+      idx.push(F0 + i, F0 + i + 1, F1 + i + 1, F1 + i, -1);
+      if (withTex) tidx.push(i, i + 1, m + 1 + i + 1, m + 1 + i, -1);
+    }
+    if (withTex) {
+      for (const v of [0, 1]) for (let i = 0; i <= m; ++i) tex.push([i / m, v]);
+      return ifs(pts.slice(0, 2 * (m + 1)), idx, 0.9, tex, tidx);
+    }
+    for (let i = 0; i < m; ++i) {
+      idx.push(F1 + i, F1 + i + 1, B1 + i + 1, B1 + i, -1);  // top edge
+      idx.push(B0 + i, B0 + i + 1, F0 + i + 1, F0 + i, -1);  // bottom edge
+      idx.push(B0 + i + 1, B0 + i, B1 + i, B1 + i + 1, -1);  // back face (closed mesh for shadow volumes)
+    }
+    idx.push(B0, F0, F1, B1, -1);                  // side at phi0
+    idx.push(F0 + m, B0 + m, B1 + m, F1 + m, -1);  // side at phi1
+    return ifs(pts, idx, 0.5);
+  }
+>%
+  Robot {
+    translation IS translation
+    rotation IS rotation
+    name IS name
+    model "AliaBot"
+    controller IS controller
+    controllerArgs IS controllerArgs
+    window IS window
+    customData IS customData
+    supervisor IS supervisor
+    synchronization IS synchronization
+    children [
+      # the visible body: twin_core hides this node above a cut-away, never the Robot itself. A Robot hidden
+      # from the viewpoint got lidar returns that were not there and stopped for good (Webots R2025a, fast
+      # mode), so the lidar, the other sensors and the drive train stay outside this node
+      DEF ALIA_LOOK Pose {
+        children [
+          # ------------------------------------------------------------------ base unit
+          Shape {  # bumper skirt with rounded bottom edge
+            appearance DEF ALIA_RUBBER PBRAppearance { baseColor 0.11 0.12 0.14 roughness 0.75 metalness 0 }
+            geometry %<= revolve([[0.001, 0.03], [0.20, 0.03], [0.245, 0.031], [0.266, 0.037], [0.276, 0.048], [0.2795, 0.06], [0.28, 0.072], [0.28, 0.17], [0.24, 0.17], [0.001, 0.17]]) >%
+            castShadows FALSE
+          }
+          LED {  # RGB status ring near the floor: wb_led_set(0xRRGGBB)
+            name "status led"
+            color []
+            gradual TRUE
+            children [
+              Shape {
+                appearance PBRAppearance { baseColor 0.82 0.84 0.88 roughness 0.3 metalness 0 emissiveColor 0 0 0 emissiveIntensity 3 }
+                geometry %<= revolve([[0.279, 0.074], [0.2838, 0.077], [0.2838, 0.089], [0.279, 0.092]]) >%
+                castShadows FALSE
+              }
+            ]
+          }
+          Pose {  # lidar slot core, offset backwards so that the +-120 deg scan rays clear it
+            translation -0.05 0 0.2025
+            children [
+              Shape {
+                appearance PBRAppearance { baseColor 0.16 0.17 0.19 roughness 0.6 metalness 0 }
+                geometry Cylinder { radius 0.215 height 0.065 subdivision 48 }
+                castShadows FALSE
+              }
+            ]
+          }
+          Shape {  # navy plinth band
+            appearance DEF ALIA_ACCENT PBRAppearance { baseColor IS accentColor roughness 0.35 metalness 0 }
+            geometry %<= revolve([[0.001, 0.235], [0.27, 0.235], [0.277, 0.238], [0.28, 0.245], [0.28, 0.288], [0.277, 0.296], [0.27, 0.30], [0.001, 0.30]]) >%
+            castShadows FALSE
+          }
+          # hidden primitive proxies cast the robot's shadow (cheap); the detailed meshes have castShadows FALSE
+          Pose {
+            translation 0 0 0.6875
+            children [ Shape { appearance USE ALIA_RUBBER geometry Cylinder { radius 0.225 height 0.775 subdivision 24 } castShadows IS castShadows } ]
+          }
+          Pose {  # skirt proxy (stays below the lidar slot z 0.17..0.235)
+            translation 0 0 0.1215
+            children [ Shape { appearance USE ALIA_RUBBER geometry Cylinder { radius 0.27 height 0.093 subdivision 24 } castShadows IS castShadows } ]
+          }
+          Pose {  # plinth proxy
+            translation 0 0 0.268
+            children [ Shape { appearance USE ALIA_RUBBER geometry Cylinder { radius 0.27 height 0.06 subdivision 24 } castShadows IS castShadows } ]
+          }
+          Pose {
+            translation 0 0 1.11
+            children [ Shape { appearance USE ALIA_RUBBER geometry Cylinder { radius 0.215 height 0.06 subdivision 24 } castShadows IS castShadows } ]
+          }
+          # ------------------------------------------------------------------ cabinet
+          Shape {
+            appearance DEF ALIA_BODY PBRAppearance { baseColor IS bodyColor roughness 0.3 metalness 0 }
+            geometry %<= cabinet(0.30, 1.08, 0.025, 0.0, 4) >%
+            castShadows FALSE
+          }
+          Shape {  # lid
+            appearance USE ALIA_ACCENT
+            geometry %<= cabinet(1.075, 1.15, 0.03, -0.004, 5) >%
+            castShadows FALSE
+          }
+          # two front drawers: dark recess, white front, navy pull strip
+          Shape {
+            appearance DEF ALIA_GAP PBRAppearance { baseColor 0.28 0.29 0.31 roughness 0.6 metalness 0 }
+            geometry %<= slab(-0.625, 0.625, 0.328, 0.567, 0.0015, -0.004, 24, false) >%
+            castShadows FALSE
+          }
+          Shape {
+            appearance USE ALIA_BODY
+            geometry %<= slab(-0.60, 0.60, 0.334, 0.561, 0.0065, -0.002, 24, false) >%
+            castShadows FALSE
+          }
+          Shape {
+            appearance USE ALIA_ACCENT
+            geometry %<= slab(-0.44, 0.44, 0.522, 0.540, 0.0085, 0.003, 18, false) >%
+            castShadows FALSE
+          }
+          Shape {
+            appearance USE ALIA_GAP
+            geometry %<= slab(-0.625, 0.625, 0.578, 0.817, 0.0015, -0.004, 24, false) >%
+            castShadows FALSE
+          }
+          Shape {
+            appearance USE ALIA_BODY
+            geometry %<= slab(-0.60, 0.60, 0.584, 0.811, 0.0065, -0.002, 24, false) >%
+            castShadows FALSE
+          }
+          Shape {
+            appearance USE ALIA_ACCENT
+            geometry %<= slab(-0.44, 0.44, 0.772, 0.790, 0.0085, 0.003, 18, false) >%
+            castShadows FALSE
+          }
+          Shape {  # screen bezel (black glass)
+            appearance PBRAppearance { baseColor 0.015 0.016 0.02 roughness 0.12 metalness 0 }
+            geometry %<= slab(-0.53, 0.53, 0.836, 1.004, 0.006, -0.003, 24, false) >%
+            castShadows FALSE
+          }
+          Display {  # 160x96 front screen; its content replaces the ImageTexture of the child Shape
+            name "screen"
+            width 160
+            height 96
+            children [
+              Shape {
+                appearance PBRAppearance {
+                  baseColor 0.25 0.25 0.25
+                  baseColorMap DEF ALIA_SCREEN_TEXTURE ImageTexture { filtering 1 }
+                  roughness 0.2
+                  metalness 0
+                  emissiveColor 1 1 1
+                  emissiveColorMap USE ALIA_SCREEN_TEXTURE
+                  emissiveIntensity 1
+                }
+                geometry %<= slab(-0.48, 0.48, 0.848, 0.992, 0.0068, 0.0, 24, true) >%
+                castShadows FALSE
+              }
+            ]
+          }
+          Shape {  # rear ALIA wordmark (RGBA texture, transparent background)
+            appearance PBRAppearance {
+              baseColor 1 1 1
+              baseColorMap ImageTexture { url [ "textures/alia_logo.png" ] filtering 3 }
+              roughness 0.3
+              metalness 0
+            }
+            geometry %<= slab(Math.PI - 0.42, Math.PI + 0.42, 0.855, 0.925, 0.0012, 0.0, 24, true) >%
+            castShadows FALSE
+          }
+          Pose {  # rear push handle
+            translation -0.278 0 0.985
+            children [
+              Pose {
+                rotation 1 0 0 1.5708
+                children [ Shape { appearance DEF ALIA_ALU PBRAppearance { baseColor 0.74 0.76 0.79 roughness 0.35 metalness 0.8 } geometry Capsule { radius 0.011 height 0.2 subdivision 16 } castShadows FALSE } ]
+              }
+              Pose {
+                translation 0.022 0.09 0
+                rotation 0 1 0 1.5708
+                children [ DEF ALIA_STANDOFF Shape { appearance USE ALIA_ALU geometry Cylinder { radius 0.008 height 0.045 subdivision 12 } castShadows FALSE } ]
+              }
+              Pose {
+                translation 0.022 -0.09 0
+                rotation 0 1 0 1.5708
+                children [ USE ALIA_STANDOFF ]
+              }
+            ]
+          }
+          Pose {  # emergency stop button on the lid (rear)
+            translation -0.13 0 1.15
+            children [
+              Pose {
+                translation 0 0 0.004
+                children [ Shape { appearance PBRAppearance { baseColor 0.95 0.75 0.05 roughness 0.4 metalness 0 } geometry Cylinder { radius 0.03 height 0.008 subdivision 24 } castShadows FALSE } ]
+              }
+              Pose {
+                translation 0 0 0.016
+                children [ Shape { appearance PBRAppearance { baseColor 0.8 0.05 0.04 roughness 0.3 metalness 0 } geometry Cylinder { radius 0.021 height 0.018 subdivision 24 } castShadows FALSE } ]
+              }
+            ]
+          }
+        ]
+      }
+      # ------------------------------------------------------------------ sensors
+      Lidar {
+        translation 0.215 0 0.20
+        name "lidar"
+        children [
+          Pose {
+            translation 0 0 -0.0155
+            children [ Shape { appearance DEF ALIA_LIDAR PBRAppearance { baseColor 0.06 0.06 0.07 roughness 0.45 metalness 0 } geometry Cylinder { radius 0.034 height 0.019 subdivision 32 } castShadows FALSE } ]
+          }
+          Pose {
+            translation 0 0 0.001
+            children [ Shape { appearance PBRAppearance { baseColor 0.01 0.01 0.012 roughness 0.05 metalness 0 } geometry Cylinder { radius 0.031 height 0.014 subdivision 32 } castShadows FALSE } ]
+          }
+          Pose {
+            translation 0 0 0.0145
+            children [ Shape { appearance USE ALIA_LIDAR geometry Cylinder { radius 0.035 height 0.013 subdivision 32 } castShadows FALSE } ]
+          }
+        ]
+        fieldOfView IS lidarFieldOfView
+        horizontalResolution IS lidarHorizontalResolution
+        numberOfLayers 1
+        verticalFieldOfView 0.05
+        near 0.06
+        minRange 0.08
+        maxRange 8
+        type "fixed"
+        projection "cylindrical"
+        noise IS lidarNoise
+        defaultFrequency 10
+      }
+      GPS {
+        translation 0 0 0.1
+        name "gps"
+      }
+      InertialUnit {
+        translation 0 0 0.1
+        name "inertial unit"
+      }
+      Emitter {
+        translation 0 0 1.0
+        name "emitter"
+        type "radio"
+        channel IS channel
+      }
+      Receiver {
+        translation 0 0 1.0
+        name "receiver"
+        type "radio"
+        channel IS channel
+      }
+      Speaker {
+        translation 0.2 0 0.9
+        name "speaker"
+      }
+      # ------------------------------------------------------------------ drive train
+      HingeJoint {
+        jointParameters HingeJointParameters { axis 0 1 0 anchor 0 0.21 0.08 }
+        device [
+          RotationalMotor { name "left wheel motor" maxVelocity 15 maxTorque 10 }
+          PositionSensor { name "left wheel sensor" }
+        ]
+        endPoint Solid {
+          translation 0 0.21 0.08
+          name "left wheel"
+          contactMaterial IS wheelMaterial
+          children [ DEF ALIA_WHEEL Pose {
+            rotation 1 0 0 1.5708
+            children [
+              Shape { appearance USE ALIA_RUBBER geometry Cylinder { radius 0.08 height 0.035 subdivision 32 } castShadows FALSE }
+              Shape { appearance PBRAppearance { baseColor 0.55 0.56 0.58 roughness 0.4 metalness 0.6 } geometry Cylinder { radius 0.045 height 0.037 subdivision 24 } castShadows FALSE }
+            ]
+          } ]
+          boundingObject DEF ALIA_WHEEL_BO Pose { rotation 1 0 0 1.5708 children [ Cylinder { radius 0.08 height 0.035 subdivision 24 } ] }
+          physics DEF ALIA_WHEEL_PHYSICS Physics { density -1 mass 1.5 }
+        }
+      }
+      HingeJoint {
+        jointParameters HingeJointParameters { axis 0 1 0 anchor 0 -0.21 0.08 }
+        device [
+          RotationalMotor { name "right wheel motor" maxVelocity 15 maxTorque 10 }
+          PositionSensor { name "right wheel sensor" }
+        ]
+        endPoint Solid {
+          translation 0 -0.21 0.08
+          name "right wheel"
+          contactMaterial IS wheelMaterial
+          children [ USE ALIA_WHEEL ]
+          boundingObject USE ALIA_WHEEL_BO
+          physics USE ALIA_WHEEL_PHYSICS
+        }
+      }
+      Solid {  # front caster (frictionless sphere)
+        translation 0.20 0 0.025
+        name "front caster"
+        contactMaterial IS casterMaterial
+        children [ DEF ALIA_CASTER Shape { appearance PBRAppearance { baseColor 0.3 0.3 0.32 roughness 0.3 metalness 0.5 } geometry Sphere { radius 0.025 subdivision 2 } castShadows FALSE } ]
+        boundingObject Sphere { radius 0.025 }
+        physics DEF ALIA_CASTER_PHYSICS Physics { density -1 mass 0.2 }
+      }
+      Solid {  # rear caster (frictionless sphere)
+        translation -0.20 0 0.025
+        name "rear caster"
+        contactMaterial IS casterMaterial
+        children [ USE ALIA_CASTER ]
+        boundingObject Sphere { radius 0.025 }
+        physics USE ALIA_CASTER_PHYSICS
+      }
+      Pose {
+        children IS extensionSlot
+      }
+    ]
+    boundingObject Pose {
+      translation 0 0 0.59
+      children [ Cylinder { radius 0.28 height 1.12 subdivision 24 } ]
+    }
+    physics Physics {
+      density -1
+      mass 36
+      centerOfMass [ 0 0 0.22 ]
+      inertiaMatrix [ 2.6 2.6 1.4, 0 0 0 ]
+    }
+  }
+}
