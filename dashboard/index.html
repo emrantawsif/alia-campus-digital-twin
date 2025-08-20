@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ALIA Digital Twin &middot; Control Room</title>
+  <meta name="description" content="Digital twin control room of the ALIA senior-care campus in Weiherhammer: delivery robots, elevators, IoT sensors, energy and weather in real time.">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-16 -16 32 32'%3E%3Crect x='-16' y='-16' width='32' height='32' rx='8' fill='%2327347f'/%3E%3Cg fill='%234fc3f7'%3E%3Cellipse rx='2.6' ry='5.4' cy='-8.6'/%3E%3Cellipse rx='2.6' ry='5.4' cy='-8.6' transform='rotate(45)'/%3E%3Cellipse rx='2.6' ry='5.4' cy='-8.6' transform='rotate(90)'/%3E%3Cellipse rx='2.6' ry='5.4' cy='-8.6' transform='rotate(135)'/%3E%3Cellipse rx='2.6' ry='5.4' cy='-8.6' transform='rotate(180)'/%3E%3Cellipse rx='2.6' ry='5.4' cy='-8.6' transform='rotate(225)'/%3E%3Cellipse rx='2.6' ry='5.4' cy='-8.6' transform='rotate(270)'/%3E%3Cellipse rx='2.6' ry='5.4' cy='-8.6' transform='rotate(315)'/%3E%3C/g%3E%3Ccircle r='3' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body class="is-booting">
+<div class="app">
+
+  <!-- ============================================================ header -->
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="-16 -16 32 32" aria-hidden="true">
+        <defs>
+          <linearGradient id="petal" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#7fd6fb"/>
+            <stop offset="1" stop-color="#3b4db8"/>
+          </linearGradient>
+        </defs>
+        <g fill="url(#petal)">
+          <ellipse rx="2.7" ry="5.6" cy="-9.4"/>
+          <ellipse rx="2.7" ry="5.6" cy="-9.4" transform="rotate(45)"/>
+          <ellipse rx="2.7" ry="5.6" cy="-9.4" transform="rotate(90)"/>
+          <ellipse rx="2.7" ry="5.6" cy="-9.4" transform="rotate(135)"/>
+          <ellipse rx="2.7" ry="5.6" cy="-9.4" transform="rotate(180)"/>
+          <ellipse rx="2.7" ry="5.6" cy="-9.4" transform="rotate(225)"/>
+          <ellipse rx="2.7" ry="5.6" cy="-9.4" transform="rotate(270)"/>
+          <ellipse rx="2.7" ry="5.6" cy="-9.4" transform="rotate(315)"/>
+        </g>
+        <circle r="3.4" fill="none" stroke="#e9eefb" stroke-width="1.6"/>
+      </svg>
+      <div class="brand-text">
+        <div class="wordmark"><span class="wm-alia">ALIA</span><span class="wm-twin">Digital Twin</span></div>
+        <div class="brand-sub">Agil leben im Alter &ndash; Weiherhammer</div>
+      </div>
+    </div>
+
+    <div class="clock" id="clock" title="Campus time">
+      <div class="clock-time" aria-label="Campus time"><span id="clock-hh">--</span><span class="clock-colon">:</span><span id="clock-mm">--</span></div>
+      <div class="clock-meta">
+        <div class="clock-date" id="clock-date">&ndash;</div>
+        <div class="clock-sun">
+          <span class="sun-item" title="Sunrise"><span data-icon="sunrise"></span><span id="clock-sunrise">--:--</span></span>
+          <span class="sun-item" title="Sunset"><span data-icon="sunset"></span><span id="clock-sunset">--:--</span></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="hgroup">
+      <div class="hlabel" id="speed-label">Speed</div>
+      <div class="seg seg-speed" id="speed" role="group" aria-labelledby="speed-label"></div>
+    </div>
+
+    <div class="hgroup hgroup-jump">
+      <div class="hlabel" id="jump-label">Jump to</div>
+      <div class="jump-row">
+        <div class="jump-chips" id="jump-chips" role="group" aria-labelledby="jump-label"></div>
+        <div class="pop-anchor">
+          <button type="button" class="icon-btn" id="jump-more" aria-label="Jump to any hour" title="Jump to any hour" data-icon="jump"></button>
+          <div class="popover" id="jump-pop" role="dialog" aria-label="Jump the campus clock" hidden>
+            <div class="pop-title">Jump the campus clock</div>
+            <div class="jump-slider">
+              <input type="range" id="jump-range" min="0" max="23.75" step="0.25" value="12" aria-label="Hour of the day">
+              <output id="jump-out" for="jump-range">12:00</output>
+            </div>
+            <div class="jump-scale" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+            <div class="pop-quick">
+              <button type="button" class="chip chip-sm" data-hour="7.5">07:30 Breakfast</button>
+              <button type="button" class="chip chip-sm" data-hour="12">12:00 Lunch</button>
+              <button type="button" class="chip chip-sm" data-hour="17.75">17:45 Dinner</button>
+              <button type="button" class="chip chip-sm" data-hour="22">22:00 Night</button>
+            </div>
+            <button type="button" class="btn btn-primary btn-block" id="jump-go" data-icon="jump"><span>Jump</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <button type="button" class="live-toggle" id="live-toggle" aria-pressed="false" title="Real time and real Weiherhammer weather (Open-Meteo)">
+      <span class="live-dot" aria-hidden="true"></span>
+      <span class="live-text"><b>LIVE</b><small>real time &amp; weather</small></span>
+    </button>
+
+    <div class="spacer"></div>
+
+    <!-- what needs a human: medication approvals and unread alerts (shown only when there are some) -->
+    <div class="attention" role="group" aria-label="Needs attention">
+      <button type="button" class="att-pill att-approvals" id="att-approvals" hidden data-icon="nurse"><b class="att-n">0</b><span class="att-t">approvals</span></button>
+      <button type="button" class="att-pill att-alerts" id="att-alerts" hidden data-icon="bell"><b class="att-n">0</b><span class="att-t">new alerts</span></button>
+    </div>
+
+    <button type="button" class="wx-pill" id="wx-pill" title="Weather at the campus weather station">
+      <span class="wx-pill-icon" id="wx-pill-icon"></span>
+      <span class="wx-pill-text"><b id="wx-pill-temp">&ndash;</b><small id="wx-pill-cond">&ndash;</small></span>
+    </button>
+
+    <div class="conn" id="conn" role="status" data-status="connecting">
+      <span class="conn-dot" aria-hidden="true"></span>
+      <span class="conn-label" id="conn-label">Connecting&hellip;</span>
+    </div>
+  </header>
+
+  <!-- ============================================================ alarm banner -->
+  <!-- the banner updates every second; screen readers get one announcement per incident via #ab-live -->
+  <section class="alarm-banner" id="alarm-banner" aria-label="Active alarm" hidden>
+    <div class="ab-icon" id="ab-icon" aria-hidden="true"></div>
+    <div class="ab-main">
+      <div class="ab-title"><strong id="ab-kind">Alarm</strong><span id="ab-text"></span></div>
+      <div class="ab-meta">
+        <button type="button" class="ab-loc" id="ab-loc" title="Show on the map" data-icon="pin"><span></span></button>
+        <span class="ab-since" id="ab-since"></span>
+      </div>
+    </div>
+    <div class="ab-evac" id="ab-evac">
+      <div class="ab-evac-label" id="ab-evac-label">Evacuated <b id="ab-evac-num">0 / 0</b></div>
+      <div class="ab-evac-bar" id="ab-evac-bar" role="progressbar" aria-labelledby="ab-evac-label" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><i id="ab-evac-fill"></i></div>
+    </div>
+    <div class="ab-actions">
+      <button type="button" class="btn ab-ack" id="ab-ack" data-icon="bell"><span>Acknowledge</span></button>
+      <button type="button" class="btn ab-clear" id="ab-clear" data-icon="shield"><span>All clear</span></button>
+    </div>
+  </section>
+  <div class="sr-only" id="ab-live" role="alert"></div>
+
+  <!-- ============================================================ offline banner -->
+  <section class="offline-banner" id="offline-banner" role="status" hidden>
+    <span class="ob-icon" data-icon="unlink" aria-hidden="true"></span>
+    <div class="ob-main"><strong id="ob-title">Connection to the twin lost</strong><span id="ob-detail"></span></div>
+    <span class="ob-spinner" aria-hidden="true"></span>
+  </section>
+
+  <!-- ============================================================ workspace -->
+  <main class="workspace" id="workspace">
+
+    <section class="card map-card" aria-label="Campus map">
+      <div class="map-toolbar">
+        <div class="seg seg-tabs" id="map-tabs" role="tablist" aria-label="Map level">
+          <button type="button" role="tab" data-tab="site" aria-selected="false" data-icon="sheep"><span>Site</span><span class="tab-count" hidden></span></button>
+          <button type="button" role="tab" data-tab="0" aria-selected="true"><span>EG</span><span class="tab-count" hidden></span></button>
+          <button type="button" role="tab" data-tab="1" aria-selected="false"><span>1.OG</span><span class="tab-count" hidden></span></button>
+          <button type="button" role="tab" data-tab="2" aria-selected="false"><span>2.OG</span><span class="tab-count" hidden></span></button>
+        </div>
+        <div class="seg seg-overlay" id="map-overlays" role="group" aria-label="Room colouring">
+          <button type="button" data-overlay="kind" aria-pressed="true" data-icon="rooms"><span>Rooms</span></button>
+          <button type="button" data-overlay="temp" aria-pressed="false" data-icon="thermo"><span>Temperature</span></button>
+          <button type="button" data-overlay="co2" aria-pressed="false" data-icon="co2"><span>CO&#8322;</span></button>
+          <button type="button" data-overlay="occ" aria-pressed="false" data-icon="users"><span>Occupancy</span></button>
+          <button type="button" data-overlay="light" aria-pressed="false" data-icon="bulb"><span>Light</span></button>
+        </div>
+      </div>
+
+      <div class="map-stage" id="map-stage" tabindex="0" aria-label="Campus plan. Drag to pan, wheel to zoom. Keyboard: arrow keys pan, plus and minus zoom, F fits, Enter opens the room or robot under the centre crosshair.">
+        <svg id="map-svg" class="map-svg" role="img" aria-label="Campus floor plan with live robots, people, doors and room sensors"></svg>
+        <div class="kbd-cursor" aria-hidden="true"><i></i></div>
+
+        <div class="hud hud-tl" id="hud-left">
+          <div class="hud-title"><span id="map-title">EG</span><span class="hud-sub" id="map-sub"></span></div>
+          <div class="hud-chips" id="map-chips"></div>
+          <div class="track-pill" id="track-pill" hidden>
+            <span data-icon="crosshair"></span><span>Tracking <b id="track-name"></b></span>
+            <button type="button" class="icon-btn xs" id="track-stop" aria-label="Stop tracking" data-icon="close"></button>
+          </div>
+        </div>
+        <div class="hud hud-tr" aria-hidden="true">
+          <div class="north"><span data-icon="north"></span><b>N</b></div>
+        </div>
+        <div class="hud hud-bl" id="hud-bottom">
+          <div class="scale" aria-hidden="true"><i id="scale-bar"></i><span id="scale-label">10 m</span></div>
+          <div class="legend" id="map-legend"></div>
+        </div>
+        <div class="hud hud-br zoom">
+          <button type="button" class="icon-btn" id="zoom-in" aria-label="Zoom in" title="Zoom in" data-icon="plus"></button>
+          <button type="button" class="icon-btn" id="zoom-out" aria-label="Zoom out" title="Zoom out" data-icon="minus"></button>
+          <button type="button" class="icon-btn" id="zoom-fit" aria-label="Fit to view" title="Fit" data-icon="fit"></button>
+        </div>
+        <aside class="drawer" id="drawer" aria-hidden="true"></aside>
+        <div class="toasts" id="toasts" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!--
+      Side panel. Two columns that scroll independently on wide screens (operations | environment);
+      one column below 1800 px, re-ordered with CSS: approvals, fleet, tasks, alerts, energy, weather.
+    -->
+    <div class="side" id="side">
+      <div class="side-col side-ops">
+        <!-- nurse-in-the-loop: pinned while medication waits for approval -->
+        <section class="card card-approvals" id="card-approvals" aria-labelledby="h-approvals" hidden>
+          <header class="card-head">
+            <span class="card-ic" data-icon="nurse"></span>
+            <h2 class="card-title" id="h-approvals">Nurse approval</h2>
+            <span class="ap-count" id="approval-count">0</span>
+          </header>
+          <div class="card-body">
+            <p class="ap-note">A robot takes medication out of the pharmacy only after a nurse approves it.</p>
+            <div class="approval-list" id="approval-list"></div>
+          </div>
+        </section>
+
+        <!-- fleet -->
+        <section class="card" id="card-fleet" aria-labelledby="h-fleet">
+          <header class="card-head">
+            <span class="card-ic" data-icon="robot"></span>
+            <h2 class="card-title" id="h-fleet">Fleet</h2>
+            <span class="card-meta"><span class="card-note" id="fleet-summary">&ndash;</span></span>
+          </header>
+          <div class="card-body">
+            <div class="fleet-list" id="fleet-list"></div>
+            <div class="sub-title"><span>Panoramic elevators</span></div>
+            <div class="elev-list" id="elev-list"></div>
+          </div>
+        </section>
+
+        <!-- tasks -->
+        <section class="card" id="card-tasks" aria-labelledby="h-tasks">
+          <header class="card-head">
+            <span class="card-ic" data-icon="task"></span>
+            <h2 class="card-title" id="h-tasks">Tasks &amp; deliveries</h2>
+            <span class="card-meta"><span class="card-note" id="tasks-counts">&ndash;</span></span>
+          </header>
+          <div class="card-body">
+            <div class="approval-calm" id="approval-calm" data-icon="nurse"><span>Nurse-in-the-loop: no medication waiting for approval</span></div>
+            <div class="kpi-strip" id="task-kpis"></div>
+            <div class="task-lists">
+              <div class="task-group">
+                <div class="sub-title"><span>Active</span><span class="count" id="count-active">0</span></div>
+                <div class="task-list" id="task-active"></div>
+              </div>
+              <div class="task-group">
+                <div class="sub-title"><span>Queue</span><span class="count" id="count-queue">0</span></div>
+                <div class="task-list" id="task-queue"></div>
+              </div>
+              <div class="task-group">
+                <div class="sub-title"><span>Recently done</span><span class="count" id="count-done">0</span></div>
+                <div class="task-list" id="task-done"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="side-col side-env">
+        <!-- energy -->
+        <section class="card" id="card-energy" aria-labelledby="h-energy">
+          <header class="card-head">
+            <span class="card-ic" data-icon="bolt"></span>
+            <h2 class="card-title" id="h-energy">Energy</h2>
+            <span class="card-meta">
+              <span class="badge tone-alarm" id="en-grid-badge" hidden data-icon="power"><span>Island mode</span></span>
+              <span class="card-note" id="en-note">&ndash;</span>
+            </span>
+          </header>
+          <div class="card-body"></div>
+        </section>
+
+        <!-- weather & sky -->
+        <section class="card" id="card-weather" aria-labelledby="h-weather">
+          <header class="card-head">
+            <span class="card-ic" data-icon="sun"></span>
+            <h2 class="card-title" id="h-weather">Weather &amp; sky</h2>
+            <span class="card-meta">
+              <span class="badge tone-warn" id="wx-lightning" hidden data-icon="bolt"><span>Lightning</span></span>
+              <span class="pop-anchor">
+                <button type="button" class="badge src-badge src-btn" id="wx-source" data-icon="station"><span class="src-text">&ndash;</span><svg class="src-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 9.5 5.5 5.5 5.5-5.5"/></svg></button>
+                <div class="popover wx-pop" id="wx-pop" role="dialog" aria-label="Weather engine" hidden></div>
+              </span>
+            </span>
+          </header>
+          <div class="card-body"></div>
+        </section>
+
+        <!-- alerts & events -->
+        <section class="card" id="card-log" aria-labelledby="h-log">
+          <header class="card-head">
+            <span class="card-ic" data-icon="bell"></span>
+            <h2 class="card-title" id="h-log">Alerts &amp; events</h2>
+            <span class="card-meta">
+              <span class="badge tone-alarm" id="log-count" hidden>0</span>
+              <button type="button" class="link-btn log-mark" id="log-mark-read" hidden>Mark read</button>
+            </span>
+          </header>
+          <div class="card-body">
+            <ul class="alert-list" id="alert-list" hidden></ul>
+            <div class="chip-row ev-filters" id="ev-filters" role="group" aria-label="Filter events"></div>
+            <ol class="ev-list" id="ev-list" aria-live="off"></ol>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- ============================================================ control dock -->
+  <footer class="dock" aria-label="Scenario and camera controls">
+    <div class="dock-group dock-scen">
+      <div class="dock-title">Scenarios</div>
+      <div class="dock-row" id="scen-row"></div>
+    </div>
+    <div class="dock-group dock-cam">
+      <div class="dock-title">Camera director <span id="cam-note">Webots 3-D view</span></div>
+      <div class="dock-row" id="cam-row"></div>
+    </div>
+    <div class="dock-group dock-cut">
+      <div class="dock-title">Cutaway</div>
+      <div class="seg seg-cut" id="cut-row" role="group" aria-label="Cutaway floor"></div>
+    </div>
+  </footer>
+</div>
+<noscript><p class="noscript">The ALIA Digital Twin dashboard needs JavaScript.</p></noscript>
+</body>
+</html>
